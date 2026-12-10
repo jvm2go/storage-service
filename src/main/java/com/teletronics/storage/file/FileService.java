@@ -4,6 +4,7 @@ import com.mongodb.client.gridfs.GridFSBucket;
 import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.teletronics.storage.common.CountingInputStream;
 import com.teletronics.storage.common.DuplicateFileException;
+import com.teletronics.storage.common.NotFoundException;
 import com.teletronics.storage.common.ValidationException;
 import com.teletronics.storage.tag.TagService;
 import org.bson.types.ObjectId;
@@ -32,17 +33,20 @@ public class FileService {
     private final GridFSBucket gridFs;
     private final TagService tagService;
     private final DownloadTokenGenerator tokenGenerator;
+    private final ContentTypeDetector contentTypeDetector;
     private final Clock clock;
 
     public FileService(StoredFileRepository repository,
                        GridFSBucket gridFs,
                        TagService tagService,
                        DownloadTokenGenerator tokenGenerator,
+                       ContentTypeDetector contentTypeDetector,
                        Clock clock) {
         this.repository = repository;
         this.gridFs = gridFs;
         this.tagService = tagService;
         this.tokenGenerator = tokenGenerator;
+        this.contentTypeDetector = contentTypeDetector;
         this.clock = clock;
     }
 
@@ -92,6 +96,9 @@ public class FileService {
                 throw new DuplicateFileException(DuplicateFileException.Reason.CONTENT);
             }
 
+            if (file.getContentType() == null) {
+                file.setContentType(detectContentType(contentId, file.getFilename()));
+            }
             tagService.ensureExist(tags);
             file.setStatus(FileStatus.READY);
             return repository.save(file);
@@ -102,6 +109,22 @@ public class FileService {
             rollback(file, contentId);
             throw e;
         }
+    }
+
+    /** Type analysis is done after upload, on the stored content (only the first bytes are read). */
+    private String detectContentType(ObjectId contentId, String filename) {
+        try (InputStream in = gridFs.openDownloadStream(contentId)) {
+            return contentTypeDetector.detect(in, filename);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public DownloadableFile openForDownload(String token) {
+        StoredFile file = repository.findByDownloadTokenAndStatus(token, FileStatus.READY)
+                .orElseThrow(() -> new NotFoundException("File not found"));
+        InputStream in = gridFs.openDownloadStream(new ObjectId(file.getContentId()));
+        return new DownloadableFile(file, in);
     }
 
     private void rollback(StoredFile file, ObjectId contentId) {
