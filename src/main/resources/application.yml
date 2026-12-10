@@ -4,3 +4,12 @@ spring:
   data:
     mongodb:
       uri: ${MONGODB_URI:mongodb://localhost:27017/storage}
+  mvc:
+    async:
+      # downloads of big files are streamed asynchronously; the default 30s would cut them
+      request-timeout: -1
+
+server:
+  tomcat:
+    # uploads are read as a raw stream, nothing to swallow on early errors beyond this
+    max-swallow-size: 2MB
