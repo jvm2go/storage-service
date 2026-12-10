@@ -4,6 +4,7 @@ import com.mongodb.client.gridfs.GridFSBucket;
 import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.teletronics.storage.common.CountingInputStream;
 import com.teletronics.storage.common.DuplicateFileException;
+import com.teletronics.storage.common.ForbiddenException;
 import com.teletronics.storage.common.NotFoundException;
 import com.teletronics.storage.common.ValidationException;
 import com.teletronics.storage.tag.TagService;
@@ -11,6 +12,7 @@ import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -125,6 +127,50 @@ public class FileService {
                 .orElseThrow(() -> new NotFoundException("File not found"));
         InputStream in = gridFs.openDownloadStream(new ObjectId(file.getContentId()));
         return new DownloadableFile(file, in);
+    }
+
+    public Page<StoredFile> listPublic(FileListQuery query) {
+        if (query.tag() == null) {
+            return repository.findByVisibilityAndStatus(Visibility.PUBLIC, FileStatus.READY, query.toPageable());
+        }
+        return repository.findByVisibilityAndStatusAndTags(Visibility.PUBLIC, FileStatus.READY,
+                TagService.normalize(query.tag()), query.toPageable());
+    }
+
+    public Page<StoredFile> listOwn(String ownerId, FileListQuery query) {
+        if (query.tag() == null) {
+            return repository.findByOwnerIdAndStatus(ownerId, FileStatus.READY, query.toPageable());
+        }
+        return repository.findByOwnerIdAndStatusAndTags(ownerId, FileStatus.READY,
+                TagService.normalize(query.tag()), query.toPageable());
+    }
+
+    /** Only metadata changes - the content stays where it is. */
+    public StoredFile rename(String ownerId, String fileId, String newFilename) {
+        validateFilename(newFilename);
+        StoredFile file = findOwned(ownerId, fileId);
+        file.setFilename(newFilename.trim());
+        try {
+            return repository.save(file);
+        } catch (DuplicateKeyException e) {
+            throw new DuplicateFileException(DuplicateFileException.Reason.FILENAME);
+        }
+    }
+
+    public void delete(String ownerId, String fileId) {
+        StoredFile file = findOwned(ownerId, fileId);
+        repository.delete(file);
+        gridFs.delete(new ObjectId(file.getContentId()));
+    }
+
+    private StoredFile findOwned(String ownerId, String fileId) {
+        StoredFile file = repository.findById(fileId)
+                .filter(f -> f.getStatus() == FileStatus.READY)
+                .orElseThrow(() -> new NotFoundException("File not found"));
+        if (!file.getOwnerId().equals(ownerId)) {
+            throw new ForbiddenException("File belongs to another user");
+        }
+        return file;
     }
 
     private void rollback(StoredFile file, ObjectId contentId) {

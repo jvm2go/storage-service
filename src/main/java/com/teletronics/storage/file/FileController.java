@@ -6,9 +6,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Sort;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -73,5 +77,39 @@ public class FileController {
                         .build()
                         .toString())
                 .body(body);
+    }
+
+    @GetMapping("/public")
+    public PageResponse<FileResponse> listPublic(@RequestParam(required = false) String tag,
+                                                 @RequestParam(defaultValue = "uploadDate") String sort,
+                                                 @RequestParam(defaultValue = "DESC") Sort.Direction direction,
+                                                 @RequestParam(defaultValue = "0") int page,
+                                                 @RequestParam(defaultValue = "20") int size) {
+        FileListQuery query = new FileListQuery(tag, FileSortField.parse(sort), direction, page, size);
+        return PageResponse.from(fileService.listPublic(query).map(FileResponse::from));
+    }
+
+    @GetMapping
+    public PageResponse<FileResponse> listOwn(@RequestHeader(USER_HEADER) String userId,
+                                              @RequestParam(required = false) String tag,
+                                              @RequestParam(defaultValue = "uploadDate") String sort,
+                                              @RequestParam(defaultValue = "DESC") Sort.Direction direction,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "20") int size) {
+        FileListQuery query = new FileListQuery(tag, FileSortField.parse(sort), direction, page, size);
+        return PageResponse.from(fileService.listOwn(userId, query).map(FileResponse::from));
+    }
+
+    @PatchMapping("/{id}")
+    public FileResponse rename(@RequestHeader(USER_HEADER) String userId,
+                               @PathVariable String id,
+                               @RequestBody RenameRequest request) {
+        return FileResponse.from(fileService.rename(userId, id, request.filename()));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@RequestHeader(USER_HEADER) String userId, @PathVariable String id) {
+        fileService.delete(userId, id);
+        return ResponseEntity.noContent().build();
     }
 }
