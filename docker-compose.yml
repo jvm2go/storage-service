@@ -1,0 +1,26 @@
+services:
+  mongo:
+    image: mongo:7.0
+    volumes:
+      - mongo-data:/data/db
+
+  storage:
+    build: .
+    image: storage-service:latest
+    depends_on:
+      - mongo
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/storage
+    ports:
+      - "8080:8080"
+    # requirement: 1 GB of memory for the container
+    mem_limit: 1g
+    # requirement: 200 MB of disk for the application.
+    # The image itself is read-only; the only writable place is a 200 MB tmpfs.
+    # File contents never touch the app disk - they are streamed into MongoDB GridFS.
+    read_only: true
+    tmpfs:
+      - /tmp:size=200m
+
+volumes:
+  mongo-data:
