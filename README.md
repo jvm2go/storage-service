@@ -1,5 +1,142 @@
 # storage-service
 
-REST service for storing and sharing files (Teletronics test project).
+REST service for storing and sharing files: upload with visibility and tags, rename, delete,
+list public / own files with tag filter, sorting and paging, download by a unique link.
 
-Work in progress — see [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
+Design notes and decisions: [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
+Answers to the "points of consideration": [docs/REFLECTION.md](docs/REFLECTION.md).
+
+## Stack
+
+Java 21, Spring Boot 3.3, MongoDB 7 (metadata + GridFS for content), Apache Tika (type detection),
+Maven, JUnit 5, Testcontainers, Docker, GitHub Actions.
+
+## Run
+
+```bash
+docker compose up --build
+```
+
+The service listens on `http://localhost:8080`. The `storage` container runs with
+`mem_limit: 1g`, a read-only root file system and a 200 MB `/tmp` tmpfs.
+
+Local run without Docker for the app (MongoDB still needed):
+
+```bash
+docker run -d -p 27017:27017 mongo:7.0
+mvn spring-boot:run
+```
+
+## Build and test
+
+```bash
+mvn verify        # unit tests + integration tests (needs Docker for Testcontainers)
+mvn test          # unit tests only
+```
+
+The integration tests (`FileStorageIT`) cover the checklist from the task:
+parallel upload with the same filename, parallel upload with the same content,
+upload of a 2 GB file, deleting a file of another user, listing public files.
+The 2 GB body is generated on the fly and never held in memory.
+
+## API
+
+There is no user management. Every call that acts on behalf of a user takes the
+`X-User-Id` header.
+
+### Upload
+
+```
+POST /api/files?filename={name}&visibility={PUBLIC|PRIVATE}&tags={t1,t2}
+X-User-Id: {user}
+Content-Type: {optional, application/octet-stream = detect}
+<raw file bytes>
+```
+
+- The body is the raw file, not multipart, so files of any size are streamed straight to storage.
+- `visibility` defaults to `PRIVATE`; up to 5 tags; tags are case-insensitive and created on first use.
+- If `Content-Type` is missing or `application/octet-stream`, the type is detected after upload.
+
+`201 Created`, `Location` = download link:
+
+```json
+{
+  "id": "6758a0c2e4b0a1b2c3d4e5f6",
+  "filename": "report.pdf",
+  "visibility": "PUBLIC",
+  "tags": ["work", "2026"],
+  "contentType": "application/pdf",
+  "size": 182734,
+  "uploadDate": "2026-12-11T10:15:30Z",
+  "downloadUrl": "/api/files/download/3Jx...Q"
+}
+```
+
+`409 Conflict` when the user already has a file with the same name or the same content
+(`"reason": "FILENAME" | "CONTENT"`).
+
+```bash
+curl -X POST "localhost:8080/api/files?filename=report.pdf&visibility=PUBLIC&tags=work,2026" \
+     -H "X-User-Id: alice" --data-binary @report.pdf
+```
+
+### Rename
+
+```
+PATCH /api/files/{id}
+X-User-Id: {user}
+{"filename": "new-name.pdf"}
+```
+
+Only the owner can rename (`403` otherwise). The content is not re-uploaded.
+
+### Delete
+
+```
+DELETE /api/files/{id}
+X-User-Id: {user}
+```
+
+`204` on success, `403` if the file belongs to someone else, `404` if it does not exist.
+
+### List
+
+```
+GET /api/files/public            # all public files
+GET /api/files                   # files of X-User-Id (public and private)
+```
+
+| Parameter   | Default      | Values |
+|-------------|--------------|--------|
+| `tag`       | –            | exact tag, case-insensitive |
+| `sort`      | `uploadDate` | `filename`, `uploadDate`, `tag`, `contentType`, `size` |
+| `direction` | `DESC`       | `ASC`, `DESC` |
+| `page`      | `0`          | 0-based |
+| `size`      | `20`         | 1..100 |
+
+```json
+{ "content": [ ... ], "page": 0, "size": 20, "totalElements": 42, "totalPages": 3 }
+```
+
+### Download
+
+```
+GET /api/files/download/{token}
+```
+
+Works for public and private files; the 256-bit random token is the only way to reach the
+content. The link is relative to the service.
+
+### Errors
+
+Errors are returned as RFC 7807 `application/problem+json`:
+`400` validation, `403` not the owner, `404` not found, `409` duplicate.
+
+## Project layout
+
+```
+config/   Mongo indexes, GridFS bucket, web config
+file/     REST controller, service, model, DTOs
+tag/      tag normalization and dictionary
+common/   exceptions, error handler, utilities
+```
