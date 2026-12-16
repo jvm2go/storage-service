@@ -1,14 +1,12 @@
 package com.teletronics.storage.file;
 
-import com.mongodb.client.gridfs.GridFSBucket;
-import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.teletronics.storage.common.CountingInputStream;
 import com.teletronics.storage.common.DuplicateFileException;
 import com.teletronics.storage.common.ForbiddenException;
 import com.teletronics.storage.common.NotFoundException;
 import com.teletronics.storage.common.ValidationException;
+import com.teletronics.storage.content.ContentStore;
 import com.teletronics.storage.tag.TagService;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -32,20 +30,20 @@ public class FileService {
     private static final Logger log = LoggerFactory.getLogger(FileService.class);
 
     private final StoredFileRepository repository;
-    private final GridFSBucket gridFs;
+    private final ContentStore contentStore;
     private final TagService tagService;
     private final DownloadTokenGenerator tokenGenerator;
     private final ContentTypeDetector contentTypeDetector;
     private final Clock clock;
 
     public FileService(StoredFileRepository repository,
-                       GridFSBucket gridFs,
+                       ContentStore contentStore,
                        TagService tagService,
                        DownloadTokenGenerator tokenGenerator,
                        ContentTypeDetector contentTypeDetector,
                        Clock clock) {
         this.repository = repository;
-        this.gridFs = gridFs;
+        this.contentStore = contentStore;
         this.tagService = tagService;
         this.tokenGenerator = tokenGenerator;
         this.contentTypeDetector = contentTypeDetector;
@@ -53,10 +51,10 @@ public class FileService {
     }
 
     /**
-     * Streams the content into GridFS. Steps:
+     * Streams the content into the content store. Steps:
      * <ol>
-     *   <li>reserve the metadata (unique filename per owner) - parallel upload with the same name fails here;</li>
-     *   <li>stream the body into GridFS, computing SHA-256 and size on the fly;</li>
+     *   <li>reserve the metadata (unique filename per owner, content id) - parallel upload with the same name fails here;</li>
+     *   <li>stream the body into the store, computing SHA-256 and size on the fly;</li>
      *   <li>store the hash (unique content per owner) - parallel upload with the same content fails here.</li>
      * </ol>
      */
@@ -70,6 +68,8 @@ public class FileService {
         file.setVisibility(cmd.visibility() == null ? Visibility.PRIVATE : cmd.visibility());
         file.setTags(tags);
         file.setContentType(cmd.contentType());
+        // known before streaming starts, so content of a crashed upload can be cleaned up later
+        file.setContentId(contentStore.newContentId());
         file.setDownloadToken(tokenGenerator.next());
         file.setStatus(FileStatus.UPLOADING);
         file.setUploadDate(Instant.now(clock));
@@ -80,15 +80,12 @@ public class FileService {
             throw new DuplicateFileException(DuplicateFileException.Reason.FILENAME);
         }
 
-        ObjectId contentId = null;
         try {
             MessageDigest digest = sha256();
             CountingInputStream counting = new CountingInputStream(content);
             try (DigestInputStream in = new DigestInputStream(counting, digest)) {
-                contentId = gridFs.uploadFromStream(
-                        file.getId(), in, new GridFSUploadOptions());
+                contentStore.save(file.getContentId(), in);
             }
-            file.setContentId(contentId.toHexString());
             file.setSize(counting.getCount());
             file.setSha256(HexFormat.of().formatHex(digest.digest()));
 
@@ -99,23 +96,23 @@ public class FileService {
             }
 
             if (file.getContentType() == null) {
-                file.setContentType(detectContentType(contentId, file.getFilename()));
+                file.setContentType(detectContentType(file.getContentId(), file.getFilename()));
             }
             tagService.ensureExist(tags);
             file.setStatus(FileStatus.READY);
             return repository.save(file);
         } catch (IOException e) {
-            rollback(file, contentId);
+            rollback(file);
             throw new UncheckedIOException("Upload failed", e);
         } catch (RuntimeException e) {
-            rollback(file, contentId);
+            rollback(file);
             throw e;
         }
     }
 
     /** Type analysis is done after upload, on the stored content (only the first bytes are read). */
-    private String detectContentType(ObjectId contentId, String filename) {
-        try (InputStream in = gridFs.openDownloadStream(contentId)) {
+    private String detectContentType(String contentId, String filename) {
+        try (InputStream in = contentStore.open(contentId)) {
             return contentTypeDetector.detect(in, filename);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -125,7 +122,7 @@ public class FileService {
     public DownloadableFile openForDownload(String token) {
         StoredFile file = repository.findByDownloadTokenAndStatus(token, FileStatus.READY)
                 .orElseThrow(() -> new NotFoundException("File not found"));
-        InputStream in = gridFs.openDownloadStream(new ObjectId(file.getContentId()));
+        InputStream in = contentStore.open(file.getContentId());
         return new DownloadableFile(file, in);
     }
 
@@ -160,7 +157,7 @@ public class FileService {
     public void delete(String ownerId, String fileId) {
         StoredFile file = findOwned(ownerId, fileId);
         repository.delete(file);
-        gridFs.delete(new ObjectId(file.getContentId()));
+        contentStore.delete(file.getContentId());
     }
 
     private StoredFile findOwned(String ownerId, String fileId) {
@@ -173,11 +170,9 @@ public class FileService {
         return file;
     }
 
-    private void rollback(StoredFile file, ObjectId contentId) {
+    private void rollback(StoredFile file) {
         try {
-            if (contentId != null) {
-                gridFs.delete(contentId);
-            }
+            contentStore.delete(file.getContentId());
             repository.deleteById(file.getId());
         } catch (RuntimeException e) {
             log.warn("Could not clean up failed upload {}", file.getId(), e);
