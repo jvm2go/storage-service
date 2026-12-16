@@ -73,6 +73,14 @@ parallel upload with the same filename, parallel upload with the same content,
 upload of a 2 GB file, deleting a file of another user, listing public files.
 The 2 GB body is generated on the fly and never held in memory.
 
+## Configuration
+
+| Property / environment variable | Default | Meaning |
+|---|---|---|
+| `MONGODB_URI` | `mongodb://localhost:27017/storage` | MongoDB connection string |
+| `storage.upload.stale-after` / `STORAGE_UPLOAD_STALE_AFTER` | `PT24H` | an upload still unfinished after this time is treated as crashed: its chunks and metadata are removed and the filename is free again. Must be longer than the longest expected upload |
+| `storage.upload.cleanup-interval` / `STORAGE_UPLOAD_CLEANUP_INTERVAL` | `PT15M` | how often the cleanup job runs |
+
 ## CI/CD
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push and pull request:
@@ -184,8 +192,9 @@ Errors are returned as RFC 7807 `application/problem+json`:
 ## Project layout
 
 ```
-config/   Mongo indexes, GridFS bucket, web config
-file/     REST controller, service, model, DTOs
+config/   Mongo indexes, GridFS bucket, scheduling, web config
+content/  ContentStore port and its GridFS implementation (the place to plug in S3 / MinIO)
+file/     REST controller, service, model, DTOs, cleanup of crashed uploads
 tag/      tag normalization and dictionary
 common/   exceptions, error handler, utilities
 ```

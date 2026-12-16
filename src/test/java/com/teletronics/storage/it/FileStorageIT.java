@@ -2,6 +2,13 @@ package com.teletronics.storage.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.teletronics.storage.file.FileStatus;
+import com.teletronics.storage.file.StaleUploadCleaner;
+import com.teletronics.storage.file.StoredFile;
+import com.teletronics.storage.file.Visibility;
+import org.bson.Document;
+import org.bson.types.Binary;
+import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +28,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -33,7 +41,9 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // the cleanup job is called explicitly in the test; keep the scheduled run out of the way
+        properties = "storage.upload.cleanup-interval=PT24H")
 @Testcontainers
 class FileStorageIT {
 
@@ -46,6 +56,9 @@ class FileStorageIT {
 
     @Autowired
     MongoTemplate mongoTemplate;
+
+    @Autowired
+    StaleUploadCleaner staleUploadCleaner;
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final ObjectMapper json = new ObjectMapper();
@@ -80,6 +93,46 @@ class FileStorageIT {
         // rejected uploads must not leave their chunks behind
         assertThat(mongoTemplate.getCollection("contents.files").countDocuments())
                 .isEqualTo(mongoTemplate.getCollection("files").countDocuments());
+    }
+
+    @Test
+    void crashedUploadIsCleanedUpAndFilenameBecomesAvailableAgain() throws Exception {
+        // state left behind when the service is killed in the middle of an upload:
+        // metadata in UPLOADING state and chunks without a GridFS file document
+        ObjectId orphanContent = new ObjectId();
+        mongoTemplate.getCollection("contents.chunks").insertOne(new Document("files_id", orphanContent)
+                .append("n", 0).append("data", new Binary(new byte[]{1, 2, 3})));
+        StoredFile crashed = mongoTemplate.insert(
+                uploading("stuck.bin", orphanContent, Instant.now().minus(Duration.ofDays(2))));
+        StoredFile inProgress = mongoTemplate.insert(
+                uploading("in-progress.bin", new ObjectId(), Instant.now()));
+
+        // the name is still reserved by the crashed upload
+        assertThat(upload(user, "stuck.bin", "PRIVATE", List.of(), text("second try")).statusCode()).isEqualTo(409);
+
+        assertThat(staleUploadCleaner.removeStaleUploads()).isEqualTo(1);
+
+        assertThat(mongoTemplate.findById(crashed.getId(), StoredFile.class)).isNull();
+        assertThat(mongoTemplate.getCollection("contents.chunks")
+                .countDocuments(new Document("files_id", orphanContent))).isZero();
+        // an upload that has just started is not touched
+        assertThat(mongoTemplate.findById(inProgress.getId(), StoredFile.class)).isNotNull();
+        assertThat(upload(user, "stuck.bin", "PRIVATE", List.of(), text("second try")).statusCode()).isEqualTo(201);
+
+        mongoTemplate.remove(inProgress);
+    }
+
+    private StoredFile uploading(String filename, ObjectId contentId, Instant startedAt) {
+        StoredFile file = new StoredFile();
+        file.setOwnerId(user);
+        file.setFilename(filename);
+        file.setVisibility(Visibility.PRIVATE);
+        file.setTags(List.of());
+        file.setContentId(contentId.toHexString());
+        file.setDownloadToken("token-" + UUID.randomUUID());
+        file.setStatus(FileStatus.UPLOADING);
+        file.setUploadDate(startedAt);
+        return file;
     }
 
     @Test

@@ -17,3 +17,10 @@ server:
   tomcat:
     # uploads are read as a raw stream, nothing to swallow on early errors beyond this
     max-swallow-size: 2MB
+
+storage:
+  upload:
+    # an upload still in UPLOADING state after this time is treated as crashed and removed;
+    # must be longer than the longest expected upload
+    stale-after: PT24H
+    cleanup-interval: PT15M
