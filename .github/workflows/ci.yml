@@ -5,6 +5,8 @@
 #   docker - multi-stage Docker build, smoke test of the image together with
 #            MongoDB via docker compose, push to GHCR on main
 #
+# Run locally: docker compose up --build -d --wait   (see README, Quick start)
+#
 # Keywords: Java 21, Spring Boot 3, MongoDB GridFS, Maven, JUnit 5,
 #           Testcontainers, Docker, GitHub Actions, GHCR
 name: CI
@@ -48,7 +50,7 @@ jobs:
       # Docker is preinstalled on ubuntu-latest, so Testcontainers works out of the box.
       # The IT suite includes a 2 GB streaming upload - it runs here, not on a laptop.
       - name: Unit + integration tests
-        run: mvn -B -ntp verify
+        run: ./mvnw -B -ntp verify
 
       - name: Upload test reports
         if: always()
@@ -97,16 +99,10 @@ jobs:
           cache-to: type=gha,mode=max
 
       # same limits as in production: 1 GB RAM, read-only root FS, 200 MB tmpfs
+      # the same command as in the README quick start, so the documented way to run is tested
       - name: Smoke test (docker compose)
         run: |
-          docker compose up -d --no-build
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8080/api/files/public > /dev/null; then
-              echo "service is up"; break
-            fi
-            sleep 2
-          done
-          set -e
+          docker compose up -d --no-build --wait --wait-timeout 180
           curl -fsS -X POST "http://localhost:8080/api/files?filename=hello.txt&visibility=PUBLIC&tags=ci" \
                -H "X-User-Id: ci" -H "Content-Type: text/plain" --data-binary "hello from CI" | tee upload.json
           url=$(sed -E 's/.*"downloadUrl":"([^"]+)".*/\1/' upload.json)

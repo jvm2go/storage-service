@@ -1,18 +1,26 @@
+# One-command start:  docker compose up --build -d --wait
+# Service: http://localhost:8080   Stop: docker compose down   (add -v to drop the data)
 services:
   mongo:
     image: mongo:7.0
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   storage:
     build: .
     image: storage-service:latest
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy   # start the app only when MongoDB accepts connections
     environment:
       MONGODB_URI: mongodb://mongo:27017/storage
     ports:
-      - "8080:8080"
+      - "${STORAGE_PORT:-8080}:8080"   # STORAGE_PORT=9090 docker compose up ... if 8080 is taken
     # requirement: 1 GB of memory for the container
     mem_limit: 1g
     # requirement: 200 MB of disk for the application.
@@ -21,6 +29,13 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=200m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/files/public > /dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
+    restart: unless-stopped
 
 volumes:
   mongo-data:
