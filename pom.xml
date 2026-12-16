@@ -20,6 +20,10 @@
     <properties>
         <java.version>21</java.version>
         <tika.version>2.9.2</tika.version>
+        <!-- Boot 3.3 manages Testcontainers 1.19.x, which uses Docker API 1.32;
+             Docker Engine 29 (GitHub-hosted runners) rejects API versions below 1.44.
+             1.21.4+ negotiates the API version with the daemon. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>
