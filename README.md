@@ -1,5 +1,10 @@
 # storage-service
 
+[![CI](https://github.com/jvm2go/storage-service/actions/workflows/ci.yml/badge.svg)](https://github.com/jvm2go/storage-service/actions/workflows/ci.yml)
+![Java 21](https://img.shields.io/badge/Java-21-blue)
+![Spring Boot 3.3](https://img.shields.io/badge/Spring%20Boot-3.3-6db33f)
+![MongoDB GridFS](https://img.shields.io/badge/MongoDB-GridFS-47a248)
+
 REST service for storing and sharing files: upload with visibility and tags, rename, delete,
 list public / own files with tag filter, sorting and paging, download by a unique link.
 
@@ -38,6 +43,20 @@ The integration tests (`FileStorageIT`) cover the checklist from the task:
 parallel upload with the same filename, parallel upload with the same content,
 upload of a 2 GB file, deleting a file of another user, listing public files.
 The 2 GB body is generated on the fly and never held in memory.
+
+## CI/CD
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push and pull request:
+
+1. **Build & test** – `mvn verify` on JDK 21: unit tests and Testcontainers integration tests
+   (MongoDB 7, including the 2 GB upload); test reports are kept as run artifacts.
+2. **Docker image** – multi-stage build with layer cache, smoke test of the image with MongoDB
+   through `docker compose` under the same limits (1 GB RAM, read-only FS, 200 MB tmpfs):
+   upload, download by link, list public files by tag.
+3. **Publish** – on `main` the image is pushed to GHCR:
+   `ghcr.io/jvm2go/storage-service:latest` and `:sha-<commit>`.
+
+Dependabot keeps Maven dependencies and action versions up to date.
 
 ## API
 
