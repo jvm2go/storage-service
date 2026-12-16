@@ -85,7 +85,7 @@ jobs:
       # build once and load into the local daemon for the smoke test;
       # layers are cached in the GitHub Actions cache between runs
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
