@@ -4,6 +4,10 @@ spring:
   data:
     mongodb:
       uri: ${MONGODB_URI:mongodb://localhost:27017/storage}
+  servlet:
+    multipart:
+      # uploads are raw streams; multipart parsing would buffer the file on the local disk
+      enabled: false
   mvc:
     async:
       # downloads of big files are streamed asynchronously; the default 30s would cut them

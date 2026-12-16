@@ -3,6 +3,8 @@ package com.teletronics.storage.file;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.io.IOException;
@@ -46,8 +49,10 @@ public class FileController {
                                                @RequestParam String filename,
                                                @RequestParam(defaultValue = "PRIVATE") Visibility visibility,
                                                @RequestParam(required = false) List<String> tags,
-                                               HttpServletRequest request) throws IOException {
+                                               HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
         String contentType = request.getContentType();
+        rejectFormBody(contentType);
         if (contentType != null && contentType.startsWith("application/octet-stream")) {
             contentType = null; // generic type - let the service detect the real one
         }
@@ -57,6 +62,26 @@ public class FileController {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .location(URI.create(body.downloadUrl()))
                 .body(body);
+    }
+
+    /**
+     * A form body would be parsed by the servlet container (e.g. {@code curl --data-binary} sends
+     * {@code application/x-www-form-urlencoded} by default), so the stored bytes would not be the file.
+     * Such requests are rejected with 415 instead of silently storing a broken file.
+     */
+    private static void rejectFormBody(String contentType) throws HttpMediaTypeNotSupportedException {
+        if (contentType == null) {
+            return;
+        }
+        MediaType type;
+        try {
+            type = MediaType.parseMediaType(contentType);
+        } catch (InvalidMediaTypeException e) {
+            return; // not a form; the value is kept as is
+        }
+        if (MediaType.APPLICATION_FORM_URLENCODED.includes(type) || MediaType.MULTIPART_FORM_DATA.includes(type)) {
+            throw new HttpMediaTypeNotSupportedException(type, List.of(MediaType.APPLICATION_OCTET_STREAM), HttpMethod.POST);
+        }
     }
 
     /** Works for PUBLIC and PRIVATE files - the token itself is the secret. */

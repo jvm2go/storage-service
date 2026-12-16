@@ -4,15 +4,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
-import org.springframework.web.bind.MissingRequestHeaderException;
-import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-/** Maps domain exceptions to RFC 7807 problem responses. */
+/**
+ * Maps domain exceptions to RFC 7807 problem responses.
+ * <p>
+ * Standard Spring MVC exceptions (missing header or parameter, type mismatch, malformed JSON,
+ * unsupported media type, wrong HTTP method ...) are handled by {@link ResponseEntityExceptionHandler}
+ * with their proper 4xx status, so the catch-all handler below only sees real server errors.
+ */
 @RestControllerAdvice
-public class ApiExceptionHandler {
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
@@ -33,11 +37,8 @@ public class ApiExceptionHandler {
         return problem;
     }
 
-    @ExceptionHandler({ValidationException.class,
-            MissingServletRequestParameterException.class,
-            MissingRequestHeaderException.class,
-            MethodArgumentTypeMismatchException.class})
-    public ProblemDetail badRequest(Exception e) {
+    @ExceptionHandler(ValidationException.class)
+    public ProblemDetail badRequest(ValidationException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 

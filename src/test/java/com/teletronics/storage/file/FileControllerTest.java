@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -89,6 +90,27 @@ class FileControllerTest {
         ArgumentCaptor<UploadCommand> cmd = ArgumentCaptor.forClass(UploadCommand.class);
         verify(fileService).upload(cmd.capture(), any(InputStream.class));
         assertThat(cmd.getValue().contentType()).isEqualTo("application/json");
+    }
+
+    @Test
+    void uploadWithFormContentTypeIsRejected() throws Exception {
+        // curl --data-binary without -H "Content-Type" sends a form body
+        mvc.perform(post("/api/files")
+                        .header("X-User-Id", "u1")
+                        .param("filename", "a.txt")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .content("x"))
+                .andExpect(status().isUnsupportedMediaType());
+        verify(fileService, never()).upload(any(), any());
+    }
+
+    @Test
+    void malformedRenameBodyIsBadRequest() throws Exception {
+        mvc.perform(patch("/api/files/f1")
+                        .header("X-User-Id", "u1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{not json"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

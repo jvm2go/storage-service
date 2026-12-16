@@ -56,6 +56,9 @@ Content-Type: {optional, application/octet-stream = detect}
 - The body is the raw file, not multipart, so files of any size are streamed straight to storage.
 - `visibility` defaults to `PRIVATE`; up to 5 tags; tags are case-insensitive and created on first use.
 - If `Content-Type` is missing or `application/octet-stream`, the type is detected after upload.
+- Form bodies (`application/x-www-form-urlencoded`, `multipart/form-data`) are rejected with `415`:
+  the servlet container would parse them and the stored bytes would not be the file.
+  Note that `curl --data-binary` sends a form content type unless `-H "Content-Type: ..."` is given.
 
 `201 Created`, `Location` = download link:
 
@@ -77,7 +80,7 @@ Content-Type: {optional, application/octet-stream = detect}
 
 ```bash
 curl -X POST "localhost:8080/api/files?filename=report.pdf&visibility=PUBLIC&tags=work,2026" \
-     -H "X-User-Id: alice" --data-binary @report.pdf
+     -H "X-User-Id: alice" -H "Content-Type: application/octet-stream" --data-binary @report.pdf
 ```
 
 ### Rename
@@ -130,7 +133,7 @@ content. The link is relative to the service.
 ### Errors
 
 Errors are returned as RFC 7807 `application/problem+json`:
-`400` validation, `403` not the owner, `404` not found, `409` duplicate.
+`400` validation, `403` not the owner, `404` not found, `409` duplicate, `415` form body on upload.
 
 ## Project layout
 
