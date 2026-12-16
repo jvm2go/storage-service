@@ -1,0 +1,6 @@
+# Normalize line endings: the project is edited on Windows but built on Linux (CI, Docker)
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.jar binary
+*.png binary
