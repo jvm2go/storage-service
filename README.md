@@ -16,27 +16,56 @@ Answers to the "points of consideration": [docs/REFLECTION.md](docs/REFLECTION.m
 Java 21, Spring Boot 3.3, MongoDB 7 (metadata + GridFS for content), Apache Tika (type detection),
 Maven, JUnit 5, Testcontainers, Docker, GitHub Actions.
 
-## Run
+## Quick start
+
+The only thing you need is **Docker** with Compose v2 (Docker Desktop on Windows / macOS,
+Docker Engine on Linux). JDK and Maven are not needed: the image is built inside Docker.
 
 ```bash
-docker compose up --build
+git clone https://github.com/jvm2go/storage-service.git
+cd storage-service
+docker compose up --build -d --wait
 ```
 
-The service listens on `http://localhost:8080`. The `storage` container runs with
-`mem_limit: 1g`, a read-only root file system and a 200 MB `/tmp` tmpfs.
+The first build downloads Maven dependencies and takes a few minutes. `--wait` returns when
+MongoDB and the service report healthy. The service listens on `http://localhost:8080`
+(port taken? `STORAGE_PORT=9090 docker compose up --build -d --wait`).
 
-Local run without Docker for the app (MongoDB still needed):
+Try it (Linux / macOS / Git Bash):
 
 ```bash
-docker run -d -p 27017:27017 mongo:7.0
-mvn spring-boot:run
+# upload a file as user "alice"
+curl -X POST "http://localhost:8080/api/files?filename=readme.md&visibility=PUBLIC&tags=docs" \
+     -H "X-User-Id: alice" -H "Content-Type: application/octet-stream" --data-binary @README.md
+# list public files with tag "docs"
+curl "http://localhost:8080/api/files/public?tag=docs"
+# download: use "downloadUrl" from the upload response
+curl -OJ "http://localhost:8080/api/files/download/<token>"
 ```
+
+Windows PowerShell: the same commands with `curl.exe` instead of `curl`, `@README.md` in quotes
+(`--data-binary "@README.md"`) and the line breaks removed.
+
+Stop: `docker compose down` (add `-v` to delete the stored files as well).
+
+The `storage` container runs with `mem_limit: 1g`, a read-only root file system and a 200 MB
+`/tmp` tmpfs, as required.
 
 ## Build and test
 
+Needs JDK 21. Maven is not needed — the project has the Maven Wrapper.
+Integration tests start MongoDB with Testcontainers, so Docker must be running.
+
 ```bash
-mvn verify        # unit tests + integration tests (needs Docker for Testcontainers)
-mvn test          # unit tests only
+./mvnw verify        # unit + integration tests   (Windows: mvnw.cmd verify)
+./mvnw test          # unit tests only
+```
+
+Run the service from the IDE / Maven against a local MongoDB:
+
+```bash
+docker run -d -p 27017:27017 mongo:7.0
+./mvnw spring-boot:run
 ```
 
 The integration tests (`FileStorageIT`) cover the checklist from the task:
@@ -48,15 +77,13 @@ The 2 GB body is generated on the fly and never held in memory.
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push and pull request:
 
-1. **Build & test** – `mvn verify` on JDK 21: unit tests and Testcontainers integration tests
+1. **Build & test** – `./mvnw verify` on JDK 21: unit tests and Testcontainers integration tests
    (MongoDB 7, including the 2 GB upload); test reports are kept as run artifacts.
-2. **Docker image** – multi-stage build with layer cache, smoke test of the image with MongoDB
-   through `docker compose` under the same limits (1 GB RAM, read-only FS, 200 MB tmpfs):
+2. **Docker image** – multi-stage build with layer cache, smoke test with exactly the quick-start
+   command (`docker compose up --wait`) under the same limits (1 GB RAM, read-only FS, 200 MB tmpfs):
    upload, download by link, list public files by tag.
 3. **Publish** – on `main` the image is pushed to GHCR:
    `ghcr.io/jvm2go/storage-service:latest` and `:sha-<commit>`.
-
-Dependabot keeps Maven dependencies and action versions up to date.
 
 ## API
 
@@ -98,7 +125,7 @@ Content-Type: {optional, application/octet-stream = detect}
 (`"reason": "FILENAME" | "CONTENT"`).
 
 ```bash
-curl -X POST "localhost:8080/api/files?filename=report.pdf&visibility=PUBLIC&tags=work,2026" \
+curl -X POST "http://localhost:8080/api/files?filename=report.pdf&visibility=PUBLIC&tags=work,2026" \
      -H "X-User-Id: alice" -H "Content-Type: application/octet-stream" --data-binary @report.pdf
 ```
 
