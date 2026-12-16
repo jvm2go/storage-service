@@ -64,6 +64,6 @@ Errors: `400` validation, `403` not owner, `404` not found, `409` duplicate.
 
 ## 6. Open points / risks
 
-- A crashed upload leaves an `UPLOADING` document — needs a cleanup job (out of scope, noted).
+- A crashed upload leaves an `UPLOADING` document that keeps the filename reserved. Solved after the first version: the content id is stored before streaming and `StaleUploadCleaner` removes uploads older than `storage.upload.stale-after`. Still open: a progress heartbeat, so the threshold does not depend on the longest upload.
 - Hashing a hundreds-of-GB file takes as long as the upload itself; acceptable since we read the stream anyway.
 - `X-User-Id` is trusted blindly — an API gateway would normally provide it.

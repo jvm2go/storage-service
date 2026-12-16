@@ -16,7 +16,8 @@ stream so the 2 GB test does not allocate 2 GB.
 
 ### 3. What would you do better with more time?
 
-- A scheduled cleanup for uploads that crashed in `UPLOADING` state.
+- A scheduled cleanup for uploads that crashed in `UPLOADING` state
+  (done later, see `StaleUploadCleaner`; a progress heartbeat is the next step).
 - Validation of `X-User-Id` and rate limiting at the gateway.
 - OpenAPI description (springdoc) and contract tests.
 - Resumable / chunked upload (see 9).

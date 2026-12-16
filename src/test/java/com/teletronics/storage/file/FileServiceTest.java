@@ -1,13 +1,11 @@
 package com.teletronics.storage.file;
 
-import com.mongodb.client.gridfs.GridFSBucket;
-import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.teletronics.storage.common.DuplicateFileException;
 import com.teletronics.storage.common.ForbiddenException;
 import com.teletronics.storage.common.NotFoundException;
 import com.teletronics.storage.common.ValidationException;
+import com.teletronics.storage.content.ContentStore;
 import com.teletronics.storage.tag.TagService;
-import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -26,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,36 +33,37 @@ import static org.mockito.Mockito.when;
 class FileServiceTest {
 
     private static final String OWNER = "user-1";
+    private static final String CONTENT_ID = "content-1";
 
     private StoredFileRepository repository;
-    private GridFSBucket gridFs;
+    private ContentStore contentStore;
     private ContentTypeDetector detector;
     private FileService service;
-    private final ObjectId contentId = new ObjectId();
+    private String contentIdAtReservation;
 
     @BeforeEach
     void setUp() {
         repository = mock(StoredFileRepository.class);
-        gridFs = mock(GridFSBucket.class);
+        contentStore = mock(ContentStore.class);
         detector = mock(ContentTypeDetector.class);
         DownloadTokenGenerator tokens = new DownloadTokenGenerator();
         Clock clock = Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC);
-        service = new FileService(repository, gridFs, new TagService(mock(MongoTemplate.class)),
+        service = new FileService(repository, contentStore, new TagService(mock(MongoTemplate.class)),
                 tokens, detector, clock);
 
         when(repository.insert(any(StoredFile.class))).thenAnswer(inv -> {
             StoredFile f = inv.getArgument(0);
             f.setId("file-1");
+            contentIdAtReservation = f.getContentId();
             return f;
         });
         when(repository.save(any(StoredFile.class))).thenAnswer(inv -> inv.getArgument(0));
-        // read the whole stream like the real bucket does, so digest and size are computed
-        when(gridFs.uploadFromStream(anyString(), any(InputStream.class), any(GridFSUploadOptions.class)))
-                .thenAnswer(inv -> {
-                    inv.<InputStream>getArgument(1).readAllBytes();
-                    return contentId;
-                });
-        when(gridFs.openDownloadStream(any(ObjectId.class))).thenReturn(null);
+        when(contentStore.newContentId()).thenReturn(CONTENT_ID);
+        // read the whole stream like the real store does, so digest and size are computed
+        doAnswer(inv -> {
+            inv.<InputStream>getArgument(1).readAllBytes();
+            return null;
+        }).when(contentStore).save(anyString(), any(InputStream.class));
         when(detector.detect(any(), anyString())).thenReturn("text/plain");
     }
 
@@ -78,7 +78,15 @@ class FileServiceTest {
         assertThat(file.getTags()).containsExactly("docs");
         assertThat(file.getContentType()).isEqualTo("text/plain");
         assertThat(file.getDownloadToken()).hasSizeGreaterThanOrEqualTo(43);
-        assertThat(file.getContentId()).isEqualTo(contentId.toHexString());
+        assertThat(file.getContentId()).isEqualTo(CONTENT_ID);
+    }
+
+    @Test
+    void contentIdIsStoredInMetadataBeforeStreamingStarts() {
+        service.upload(command("a.txt", List.of()), content("hello"));
+
+        // a crashed upload must be traceable to its content, see StaleUploadCleaner
+        assertThat(contentIdAtReservation).isEqualTo(CONTENT_ID);
     }
 
     @Test
@@ -97,7 +105,7 @@ class FileServiceTest {
         assertThatThrownBy(() -> service.upload(command("a.txt", List.of()), content("x")))
                 .isInstanceOf(DuplicateFileException.class)
                 .extracting("reason").isEqualTo(DuplicateFileException.Reason.FILENAME);
-        verify(gridFs, never()).uploadFromStream(anyString(), any(InputStream.class), any(GridFSUploadOptions.class));
+        verify(contentStore, never()).save(anyString(), any(InputStream.class));
     }
 
     @Test
@@ -107,7 +115,7 @@ class FileServiceTest {
         assertThatThrownBy(() -> service.upload(command("b.txt", List.of()), content("x")))
                 .isInstanceOf(DuplicateFileException.class)
                 .extracting("reason").isEqualTo(DuplicateFileException.Reason.CONTENT);
-        verify(gridFs).delete(contentId);
+        verify(contentStore).delete(CONTENT_ID);
         verify(repository).deleteById("file-1");
     }
 
@@ -123,7 +131,7 @@ class FileServiceTest {
 
         assertThatThrownBy(() -> service.delete(OWNER, "file-1")).isInstanceOf(ForbiddenException.class);
         verify(repository, never()).delete(any(StoredFile.class));
-        verify(gridFs, never()).delete(any(ObjectId.class));
+        verify(contentStore, never()).delete(anyString());
     }
 
     @Test
@@ -134,7 +142,7 @@ class FileServiceTest {
         service.delete(OWNER, "file-1");
 
         verify(repository).delete(file);
-        verify(gridFs).delete(new ObjectId(file.getContentId()));
+        verify(contentStore).delete(file.getContentId());
     }
 
     @Test
@@ -151,7 +159,7 @@ class FileServiceTest {
         StoredFile renamed = service.rename(OWNER, "file-1", "new.txt");
 
         assertThat(renamed.getFilename()).isEqualTo("new.txt");
-        verify(gridFs, never()).uploadFromStream(anyString(), any(InputStream.class), any(GridFSUploadOptions.class));
+        verify(contentStore, never()).save(anyString(), any(InputStream.class));
     }
 
     @Test
@@ -177,7 +185,7 @@ class FileServiceTest {
         f.setOwnerId(owner);
         f.setFilename("a.txt");
         f.setStatus(FileStatus.READY);
-        f.setContentId(new ObjectId().toHexString());
+        f.setContentId(CONTENT_ID);
         return f;
     }
 }

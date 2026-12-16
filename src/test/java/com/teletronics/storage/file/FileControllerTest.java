@@ -7,6 +7,7 @@ import com.teletronics.storage.common.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -177,6 +178,17 @@ class FileControllerTest {
                         .content("{\"filename\":\"b.txt\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filename").value("b.txt"));
+    }
+
+    @Test
+    void concurrentModificationIsConflict() throws Exception {
+        when(fileService.rename(any(), any(), any())).thenThrow(new OptimisticLockingFailureException("stale"));
+
+        mvc.perform(patch("/api/files/f1")
+                        .header("X-User-Id", "u1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filename\":\"b.txt\"}"))
+                .andExpect(status().isConflict());
     }
 
     @Test

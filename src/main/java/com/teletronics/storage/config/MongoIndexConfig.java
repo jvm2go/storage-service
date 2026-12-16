@@ -1,5 +1,6 @@
 package com.teletronics.storage.config;
 
+import com.teletronics.storage.file.FileStatus;
 import com.teletronics.storage.file.StoredFile;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Configuration;
@@ -54,5 +55,12 @@ public class MongoIndexConfig {
                 .on("status", Sort.Direction.ASC)
                 .on("tags", Sort.Direction.ASC)
                 .named("ix_visibility_status_tags"));
+
+        // cleanup of crashed uploads: only documents in UPLOADING state are in this index,
+        // so it stays tiny and the periodic query never scans the collection
+        ops.ensureIndex(new Index()
+                .on("uploadDate", Sort.Direction.ASC)
+                .partial(PartialIndexFilter.of(Criteria.where("status").is(FileStatus.UPLOADING.name())))
+                .named("ix_uploading_upload_date"));
     }
 }
